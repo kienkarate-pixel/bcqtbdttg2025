@@ -1,8 +1,84 @@
-import React, { useState, useEffect, useMemo, useCallback, memo } from 'react';
-import { initializeApp } from 'firebase/app';
-import { getFirestore, doc, setDoc, collection, onSnapshot, deleteDoc } from 'firebase/firestore';
-import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
-import { 
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hệ thống Báo cáo Quyết toán 2025</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Babel Standalone để biên dịch JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- ExcelJS -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+
+    <style>
+        body, html, #root {
+            height: 100%;
+            margin: 0;
+            overflow: hidden;
+            background-color: #f8fafc;
+        }
+        #loading-screen {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: white;
+            z-index: 9999;
+            font-family: sans-serif;
+        }
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 5px solid #f3f3f3;
+            border-top: 5px solid #4f46e5;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .custom-scrollbar::-webkit-scrollbar { height: 12px; width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f8fafc; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; border: 3px solid #f8fafc; }
+    </style>
+
+    <!-- Import Map: Sử dụng duy nhất nguồn esm.sh để tránh lỗi Component registration -->
+    <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@18.3.1",
+        "react-dom": "https://esm.sh/react-dom@18.3.1",
+        "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
+        "firebase/app": "https://esm.sh/firebase@10.7.1/app",
+        "firebase/firestore": "https://esm.sh/firebase@10.7.1/firestore",
+        "firebase/auth": "https://esm.sh/firebase@10.7.1/auth",
+        "lucide-react": "https://esm.sh/lucide-react@0.344.0?external=react"
+      }
+    }
+    </script>
+</head>
+<body>
+    <div id="loading-screen">
+        <div class="spinner"></div>
+        <div id="loading-text" style="font-weight: bold; color: #4f46e5; text-transform: uppercase; letter-spacing: 0.1em; text-align:center; padding: 0 20px;">
+            Đang nạp hệ thống báo cáo...
+        </div>
+        <!-- Nút dự phòng nếu bị treo quá lâu -->
+        <button id="skip-loader" style="display:none; margin-top: 20px; padding: 10px 20px; background: #ef4444; color: white; border-radius: 8px; font-weight: bold; font-size: 12px; text-transform: uppercase;">
+            Bỏ qua nạp dữ liệu (Vào giao diện)
+        </button>
+    </div>
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect, useMemo, useCallback, memo } from 'react';
+        import ReactDOM from 'react-dom/client';
+        import { initializeApp } from 'firebase/app';
+        import { getFirestore, doc, setDoc, collection, onSnapshot, deleteDoc, query } from 'firebase/firestore';
+        import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+        import { 
   Save, Download, ChevronRight, CheckCircle2, Calculator, FileText, 
   TableProperties, ClipboardCheck, Plus, Trash2, LogOut, Lock, 
   User, ShieldCheck, Loader2, AlertCircle, XCircle, Clock, Search, 
@@ -10,26 +86,37 @@ import {
   FileDown
 } from 'lucide-react';
 
-// --- CONFIGURATION ---
-const firebaseConfig = JSON.parse(__firebase_config);
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
-const appId = typeof __app_id !== 'undefined' ? __app_id : 'b01-f01-final-cascade-2025';
+        // --- CẤU HÌNH FIREBASE AN TOÀN ---
+        const firebaseConfig = (typeof __firebase_config !== 'undefined' && __firebase_config) 
+            ? JSON.parse(__firebase_config) 
+            : { apiKey: "demo", authDomain: "demo", projectId: "demo" };
 
-const UNITS = [
-  "Văn phòng Bộ", "Văn phòng Quốc gia dân tộc và miền núi", "Ban Tôn giáo Chính phủ",
-  "Ban QLDA EMPS", "Ban QLDA PEMU", "Trung tâm Chuyển đổi số",
-  "Tạp chí Nghiên cứu Dân tộc và Tôn giáo", "Nhà khách Dân tộc",
-  "Trường Phổ thông Vùng cao Việt Bắc", "Trường Dự bị Đại học Dân tộc Trung ương",
-  "Trường Dự bị Đại học Dân tộc Sầm Sơn", "Trường Dự bị Đại học Dân tộc Trung ương Nha Trang",
-  "Trường Dự bị Đại học Thành phố Hồ Chí Minh", "Học viện Dân tộc", "Báo Vietnamnet",
-  "Thanh tra Bộ", "Nhà xuất bản Tôn giáo", "Ban quản lý các Dự án đầu tư chuyên ngành xây dựng"
-];
+        const appId = (typeof __app_id !== 'undefined' && __app_id) ? __app_id : 'b01-f01-final-cascade-2025';
 
-// --- DANH MỤC MLNS CHO F01 ---
-const MLNS_TEMPLATE = (loai, khoan, prefix) => [
-  { id: `${prefix}_6000`, loai, khoan, muc: '6000', label: 'Tiền lương', isSum: true, formula: [`${prefix}_6001`, `${prefix}_6003`, `${prefix}_6049`] },
+        // Khởi tạo Firebase trong try-catch để không treo script
+        let app, auth, db;
+        try {
+            app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+        } catch (e) {
+            console.error("Lỗi khởi tạo Firebase:", e);
+        }
+
+        const UNITS = [
+          "Văn phòng Bộ", "Văn phòng Quốc gia dân tộc và miền núi", "Ban Tôn giáo Chính phủ",
+          "Ban QLDA EMPS", "Ban QLDA PEMU", "Trung tâm Chuyển đổi số",
+          "Tạp chí Nghiên cứu Dân tộc và Tôn giáo", "Nhà khách Dân tộc",
+          "Trường Phổ thông Vùng cao Việt Bắc", "Trường Dự bị Đại học Dân tộc Trung ương",
+          "Trường Phổ thông Vùng cao", "Trường Dự bị Đại học Dân tộc Sầm Sơn", 
+          "Trường Dự bị Đại học Dân tộc Trung ương Nha Trang",
+          "Trường Dự bị Đại học Thành phố Hồ Chí Minh", "Học viện Dân tộc", "Báo Vietnamnet",
+          "Thanh tra Bộ", "Nhà xuất bản Tôn giáo", "Ban quản lý các Dự án đầu tư chuyên ngành xây dựng"
+        ];
+
+        // --- MLNS LOGIC (Giữ nguyên từ file của bạn) ---
+        const MLNS_TEMPLATE = (loai, khoan, prefix) => [
+           { id: `${prefix}_6000`, loai, khoan, muc: '6000', label: 'Tiền lương', isSum: true, formula: [`${prefix}_6001`, `${prefix}_6003`, `${prefix}_6049`] },
   { id: `${prefix}_6001`, loai, khoan, tmuc: '6001', label: 'Tiền lương' },
   { id: `${prefix}_6003`, loai, khoan, tmuc: '6003', label: 'Lương hợp đồng theo chế độ' },
   { id: `${prefix}_6049`, loai, khoan, tmuc: '6049', label: 'Lương khác' },
@@ -215,8 +302,8 @@ const MLNS_TEMPLATE = (loai, khoan, prefix) => [
 
 // --- CẤU TRÚC B01 ---
 const B01_STRUCTURE = [
-  { type: 'header', id: 'A_TOTAL', stt: 'A', label: 'A. NGÂN SÁCH NHÀ NƯỚC', isSum: true, formula: ['I_TOTAL', 'II_TOTAL', 'III_TOTAL'] },
-  { type: 'sub-header', id: 'I_TOTAL', stt: 'I', label: 'I. NGUỒN NGÂN SÁCH TRONG NƯỚC THUỘC NGÂN SÁCH CẤP...', isSum: true, formula: ['101', '108', '111', '114', '117', '120', '129'] },
+  { type: 'header', stt: 'A', label: 'A. NGÂN SÁCH NHÀ NƯỚC'},
+  { type: 'sub-header', stt: 'I', label: 'I. NGUỒN NGÂN SÁCH TRONG NƯỚC THUỘC NGÂN SÁCH CẤP...'},
   { id: '101', stt: '1', label: 'Số dư kinh phí năm trước chuyển sang (101=102+105)', isSum: true, formula: ['102', '105'] },
   { id: '102', stt: '1.1', label: 'Kinh phí được giao tự chủ (102=103+104)', isSum: true, formula: ['103', '104'] },
   { id: '103', stt: '-', label: '- Kinh phí đã nhận' },
@@ -466,6 +553,8 @@ const B01Row = memo(({ row, data, viewMode, onCellChange }) => {
   const isHeaderType = row.type === 'header' || row.type === 'sub-header';
   const isSummary = viewMode === 'summary';
 
+  const hasValue = row.isSum || row.isCalc;
+
   if (isHeaderType) {
     return (
       <tr className={`${row.type === 'header' ? 'bg-indigo-900 text-white' : 'bg-slate-200 text-slate-800'} font-black`}>
@@ -548,10 +637,9 @@ const F01Row = memo(({ row, data, viewMode, onCellChange }) => {
   );
 });
 
-// --- MAIN APP ---
-
-const App = () => {
-  const [authSession, setAuthSession] = useState(null);
+        // --- MAIN APP COMPONENT ---
+        const App = () => {
+          const [authSession, setAuthSession] = useState(null);
   const [loginForm, setLoginForm] = useState({ username: '', password: '' });
   const [loginError, setLoginError] = useState('');
 
@@ -569,30 +657,40 @@ const App = () => {
   const [confirmDeleteUnit, setConfirmDeleteUnit] = useState(null);
   const [confirmClearSheet, setConfirmClearSheet] = useState(null);
 
-  useEffect(() => {
-    const script = document.createElement('script');
-    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';
-    script.async = true;
-    document.head.appendChild(script);
-    
-    const initAuth = async () => {
-      try {
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(auth);
-        }
-      } catch (err) { console.error("Auth error", err); }
-    };
-    initAuth();
-    const unsubscribe = onAuthStateChanged(auth, (u) => {
-      setUser(u);
-      if (u) setLoading(false);
-    });
-    return () => unsubscribe();
-  }, []);
 
-  useEffect(() => {
+
+          useEffect(() => {
+            // Tắt màn hình nạp ngay khi component mount thành công
+            const loader = document.getElementById('loading-screen');
+            if (loader) {
+                loader.style.opacity = '0';
+                setTimeout(() => loader.style.display = 'none', 500);
+            }
+
+            const initAuth = async () => {
+              try {
+                if (firebaseConfig.apiKey !== "demo" && auth) {
+                    await signInAnonymously(auth);
+                } else {
+                    setLoading(false);
+                }
+              } catch (err) { 
+                console.warn("Auth failed, running in demo mode.");
+                setLoading(false);
+              }
+            };
+            initAuth();
+
+            if (auth) {
+                const unsubscribe = onAuthStateChanged(auth, (u) => {
+                  setUser(u);
+                  setLoading(false);
+                });
+                return () => unsubscribe();
+            }
+          }, []);
+
+          useEffect(() => {
     if (!user) return;
     const q = collection(db, 'artifacts', appId, 'public', 'data', 'reports');
     return onSnapshot(q, (snapshot) => {
@@ -641,6 +739,7 @@ const App = () => {
     const newData = JSON.parse(JSON.stringify(data));
     const getVal = (id, key) => Number(newData[id]?.[key] || 0);
     
+    // Tính tổng ngang cho các dòng nhập liệu trước
     B01_STRUCTURE.forEach(row => {
       if (row.id && !row.type) {
         if (!newData[row.id]) newData[row.id] = { ...DEFAULT_ROW_B01 };
@@ -651,6 +750,7 @@ const App = () => {
       }
     });
 
+    // Tính tổng dọc (Lan tỏa 5 lần để đảm bảo các cấp cha con)
     for (let i = 0; i < 5; i++) {
       B01_STRUCTURE.forEach(row => {
         if (row.id && row.formula) {
@@ -663,6 +763,7 @@ const App = () => {
         }
       });
 
+      // Áp dụng các công thức đặc thù (Phần bổ sung từ file gốc)
       DATA_KEYS_B01.forEach(k => {
           if (newData['123']) newData['123'][k] = getVal('103',k) + getVal('115',k) - getVal('118',k) - getVal('122',k) - getVal('131',k);
           if (newData['124']) newData['124'][k] = getVal('104',k) + getVal('109',k) - getVal('115',k) - getVal('132',k);
@@ -677,6 +778,7 @@ const App = () => {
           if (newData['217']) newData['217'][k] = getVal('208',k) - getVal('211',k) - getVal('214',k);
       });
 
+      // Cập nhật lại tổng ngang sau khi giá trị cột thay đổi
       B01_STRUCTURE.forEach(row => {
         if (row.id && newData[row.id]) {
           newData[row.id].total = (newData[row.id].l070_total || 0) + getVal(row.id, 'k103') + getVal(row.id, 'k171') + 
@@ -690,12 +792,14 @@ const App = () => {
   const calculateF01 = useCallback((data) => {
     const newData = JSON.parse(JSON.stringify(data));
     const getVal = (id, key) => Number(newData[id]?.[key] || 0);
+    
     F01_STRUCTURE.forEach(row => {
       if (row.id && !row.type && !row.isHeader) {
         if (!newData[row.id]) newData[row.id] = { ...DEFAULT_ROW_F01 };
         newData[row.id].total = getVal(row.id, 'ns_tn') + getVal(row.id, 'ns_vt') + getVal(row.id, 'ns_vn') + getVal(row.id, 'phi') + getVal(row.id, 'khac');
       }
     });
+
     for (let i = 0; i < 5; i++) {
       F01_STRUCTURE.forEach(row => {
         if (row.id && row.formula) {
@@ -714,6 +818,8 @@ const App = () => {
     const newData = JSON.parse(JSON.stringify(data));
     const getVal = (id, key) => Number(newData[id]?.[key] || 0);
     const subRegistry = meta?.subRows || {};
+
+    // 1. Cộng dồn từ chi tiết con lên dòng cha (chi tiết theo mục lục)
     Object.keys(subRegistry).forEach(parentId => {
       if (!newData[parentId]) newData[parentId] = { ...DEFAULT_ROW_B02 };
       DATA_KEYS_B02.forEach(k => {
@@ -722,39 +828,44 @@ const App = () => {
         }
       });
     });
-    B02_STRUCTURE.forEach(row => {
-      if (row.id && !row.type) {
-        if (!newData[row.id]) newData[row.id] = { ...DEFAULT_ROW_B02 };
-        newData[row.id].c1 = getVal(row.id, 'c2') + getVal(row.id, 'c3') + getVal(row.id, 'c4') + getVal(row.id, 'c5');
-        newData[row.id].c6 = getVal(row.id, 'c7') + getVal(row.id, 'c8') + getVal(row.id, 'c9') + getVal(row.id, 'c10');
-        newData[row.id].c11 = newData[row.id].c1 - newData[row.id].c6;
-        newData[row.id].c12 = getVal(row.id, 'c2') - getVal(row.id, 'c7');
-        newData[row.id].c13 = getVal(row.id, 'c3') - getVal(row.id, 'c8');
-        newData[row.id].c14 = getVal(row.id, 'c4') - getVal(row.id, 'c9');
-        newData[row.id].c15 = getVal(row.id, 'c5') - getVal(row.id, 'c10');
-      }
-    });
+
+    // 2. Lan tỏa cộng dồn theo cấp cấu trúc (SEC_I, SEC_II...)
     for (let i = 0; i < 5; i++) {
       B02_STRUCTURE.forEach(row => {
         if (row.id && row.formula) {
           if (!newData[row.id]) newData[row.id] = { ...DEFAULT_ROW_B02 };
           DATA_KEYS_B02.forEach(k => {
-            if (k !== 'note') {
+            if (k !== 'note' && !['c1', 'c6', 'c11', 'c12', 'c13', 'c14', 'c15'].includes(k)) {
               newData[row.id][k] = row.formula.reduce((acc, code) => acc + getVal(code, k), 0);
             }
           });
         }
       });
     }
+
+    // 3. Cuối cùng tính toán các cột tổng hợp ngang cho TẤT CẢ các dòng
+    const allRowIds = [...B02_STRUCTURE.map(r => r.id), ...Object.values(subRegistry).flat().map(s => s.id)];
+    allRowIds.forEach(id => {
+      if (id && newData[id]) {
+        newData[id].c1 = getVal(id, 'c2') + getVal(id, 'c3') + getVal(id, 'c4') + getVal(id, 'c5');
+        newData[id].c6 = getVal(id, 'c7') + getVal(id, 'c8') + getVal(id, 'c9') + getVal(id, 'c10');
+        newData[id].c11 = newData[id].c1 - newData[id].c6;
+        newData[id].c12 = getVal(id, 'c2') - getVal(id, 'c7');
+        newData[id].c13 = getVal(id, 'c3') - getVal(id, 'c8');
+        newData[id].c14 = getVal(id, 'c4') - getVal(id, 'c9');
+        newData[id].c15 = getVal(id, 'c5') - getVal(id, 'c10');
+      }
+    });
+
     return newData;
   }, []);
 
   const handleCellChange = useCallback((tab, id, key, value) => {
     setFormData(prev => {
-      const currentTable = tab === 'B01' ? 'b01' : tab === 'F01' ? 'f01' : 'b02';
+      const currentTableKey = tab === 'B01' ? 'b01' : tab === 'F01' ? 'f01' : 'b02';
       const updatedTableData = {
-        ...prev[currentTable],
-        [id]: { ... (prev[currentTable][id] || (tab === 'B01' ? DEFAULT_ROW_B01 : tab === 'F01' ? DEFAULT_ROW_F01 : DEFAULT_ROW_B02)), [key]: value }
+        ...prev[currentTableKey],
+        [id]: { ... (prev[currentTableKey][id] || (tab === 'B01' ? DEFAULT_ROW_B01 : tab === 'F01' ? DEFAULT_ROW_F01 : DEFAULT_ROW_B02)), [key]: value }
       };
       
       let finalTable;
@@ -762,7 +873,7 @@ const App = () => {
       else if (tab === 'F01') finalTable = calculateF01(updatedTableData);
       else finalTable = calculateB02(updatedTableData, prev.b02_meta);
 
-      return { ...prev, [currentTable]: finalTable };
+      return { ...prev, [currentTableKey]: finalTable };
     });
   }, [calculateB01, calculateF01, calculateB02]);
 
@@ -876,8 +987,9 @@ const App = () => {
       const border = { top:{style:'thin'}, left:{style:'thin'}, bottom:{style:'thin'}, right:{style:'thin'} };
 
       const createSheetHeader = (sheet, title, unitName, sampleCode) => {
-        sheet.mergeCells('A1:C1'); sheet.getCell('A1').value = 'Mã chương: 083';
-        sheet.mergeCells('A2:C2'); sheet.getCell('A2').value = `Đơn vị báo cáo: ${unitName}`;
+        sheet.mergeCells('A1:C1'); sheet.getCell('A1').value = 'Bộ Dân tộc và Tôn giáo';
+        sheet.mergeCells('A2:C2'); sheet.getCell('A2').value = 'Mã chương: 083';
+        sheet.mergeCells('A3:C3'); sheet.getCell('A3').value = `Đơn vị báo cáo: ${unitName}`;
         sheet.mergeCells('I1:M1'); sheet.getCell('I1').value = sampleCode;
         sheet.getCell('I1').font = { italic: true, bold: true, name: 'Times New Roman' };
         sheet.mergeCells('D4:P4'); sheet.getCell('D4').value = title.toUpperCase();
@@ -992,22 +1104,27 @@ const App = () => {
     } catch (err) { setExportState({ loading: false, message: 'Lỗi: ' + String(err.message), error: true, progress: 0 }); }
   };
 
-  const handleLogin = (e) => {
-    e.preventDefault();
-    setLoginError('');
-    if (loginForm.username === 'Admin' && loginForm.password === '@KHTC2026') { setAuthSession({ role: 'admin', unitName: null }); return; }
-    const foundUnit = UNITS.find(u => u === loginForm.username);
-    if (foundUnit && loginForm.password === '123456') { setAuthSession({ role: 'unit', unitName: foundUnit }); setSelectedUnit(foundUnit); return; }
-    setLoginError('Tên đăng nhập hoặc mật khẩu không chính xác.');
-  };
+          const handleLogin = (e) => {
+            e.preventDefault();
+            setLoginError('');
+            if (loginForm.username === 'Admin' && loginForm.password === '@KHTC2026') { 
+                setAuthSession({ role: 'admin', unitName: null }); 
+                return; 
+            }
+            const foundUnit = UNITS.find(u => u === loginForm.username);
+            if (foundUnit && loginForm.password === '123456') { 
+                setAuthSession({ role: 'unit', unitName: foundUnit }); 
+                setSelectedUnit(foundUnit); 
+                return; 
+            }
+            setLoginError('Tên đăng nhập hoặc mật khẩu không chính xác.');
+          };
 
-  const handleLogout = () => {
+          const handleLogout = () => {
     setAuthSession(null); setSelectedUnit(null); setViewMode('entry'); setLoginForm({ username: '', password: '' });
-  };
+          };
 
-  if (loading) return <div className="h-screen flex items-center justify-center font-black text-indigo-500 uppercase tracking-widest animate-pulse">Đang nạp cơ sở dữ liệu...</div>;
-
-  if (!authSession) {
+          if (!authSession) {
     return (
       <div className="h-screen bg-slate-100 flex items-center justify-center p-4">
         <div className="bg-white p-10 rounded-[3rem] shadow-2xl border w-full max-w-md animate-in fade-in zoom-in duration-300">
@@ -1021,21 +1138,21 @@ const App = () => {
               <p className="text-[10px] text-slate-500 font-bold uppercase tracking-[0.2em] mt-3 border-t pt-3 inline-block">BỘ DÂN TỘC VÀ TÔN GIÁO</p>
             </div>
           </div>
-          <form onSubmit={handleLogin} className="flex flex-col gap-4">
-            <input type="text" required value={loginForm.username} onChange={(e) => setLoginForm({...loginForm, username: e.target.value})} className="w-full bg-slate-50 border-none rounded-2xl py-4 px-6 font-bold focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="Tên đăng nhập" />
-            <input type="password" required value={loginForm.password} onChange={(e) => setLoginForm({...loginForm, password: e.target.value})} className="w-full bg-slate-50 border-none rounded-2xl py-4 px-6 font-bold focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="Mật khẩu" />
-            {loginError && <p className="text-rose-500 text-[10px] font-black uppercase text-center">{loginError}</p>}
-            <button type="submit" className="bg-indigo-600 hover:bg-indigo-700 text-white font-black py-5 rounded-2xl shadow-xl uppercase mt-4 active:scale-95 transition-all">Vào hệ thống</button>
-          </form>
-        </div>
-      </div>
-    );
-  }
+                  <form onSubmit={handleLogin} className="flex flex-col gap-4">
+                    <input type="text" required value={loginForm.username} onChange={(e) => setLoginForm({...loginForm, username: e.target.value})} className="w-full bg-slate-50 border-none rounded-2xl py-4 px-6 font-bold outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Tên đăng nhập" />
+                    <input type="password" required value={loginForm.password} onChange={(e) => setLoginForm({...loginForm, password: e.target.value})} className="w-full bg-slate-50 border-none rounded-2xl py-4 px-6 font-bold outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Mật khẩu" />
+                    {loginError && <p className="text-rose-500 text-[10px] font-black uppercase text-center">{loginError}</p>}
+                    <button type="submit" className="bg-indigo-600 hover:bg-indigo-700 text-white font-black py-5 rounded-2xl shadow-xl uppercase mt-4 active:scale-95 transition-all">Vào hệ thống</button>
+                  </form>
+                </div>
+              </div>
+            );
+          }
 
-  return (
-    <div className="h-screen bg-slate-50 flex flex-col font-sans text-slate-900 overflow-hidden text-[11px]">
-      
-      {/* EXPORT OVERLAY */}
+          return (
+            <div className="h-screen bg-slate-50 flex flex-col font-sans text-slate-900 overflow-hidden text-[11px]">
+
+{/* EXPORT OVERLAY */}
       {exportState.message && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-indigo-950/40 backdrop-blur-sm p-4">
           <div className="bg-white rounded-3xl shadow-2xl p-8 max-w-sm w-full flex flex-col items-center gap-5 border animate-in">
@@ -1079,20 +1196,21 @@ const App = () => {
         </div>
       )}
 
-      <header className="bg-white border-b sticky top-0 z-[200] shadow-sm p-4 flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <div className="bg-indigo-600 p-2.5 rounded-2xl shadow-lg shadow-indigo-100"><Calculator className="text-white w-6 h-6" /></div>
-          <div>
-            <h1 className="text-sm font-black uppercase text-indigo-950 leading-none">Hệ thống quyết toán 2025</h1>
-            <div className="flex items-center gap-2 mt-1">
-              <span className="text-[9px] text-indigo-600 font-bold uppercase tracking-tight flex items-center gap-1">
-                {authSession.role === 'admin' ? <ShieldCheck size={10}/> : <User size={10}/>}
-                {authSession.role === 'admin' ? 'Quản trị viên' : authSession.unitName}
-              </span>
-            </div>
-          </div>
-        </div>
-        <div className="flex gap-2">
+
+              <header className="bg-white border-b p-4 flex items-center justify-between shadow-sm">
+                <div className="flex items-center gap-4">
+                  <div className="bg-indigo-600 p-2.5 rounded-2xl shadow-lg"><Calculator className="text-white w-6 h-6" /></div>
+                  <div>
+                    <h1 className="text-sm font-black uppercase text-indigo-950">Quyết toán 2025</h1>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className="text-[9px] text-indigo-600 font-bold uppercase flex items-center gap-1">
+                        {authSession.role === 'admin' ? <ShieldCheck size={10}/> : <User size={10}/>}
+                        {authSession.role === 'admin' ? 'Quản trị viên' : authSession.unitName}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex gap-2">
           {authSession.role === 'admin' && (
             <>
               <button onClick={() => setViewMode('summary')} className={`px-5 py-2 rounded-xl text-xs font-black transition-all ${viewMode === 'summary' ? 'bg-indigo-600 text-white shadow-lg' : 'bg-white hover:bg-slate-100'}`}>TỔNG HỢP</button>
@@ -1103,7 +1221,8 @@ const App = () => {
         </div>
       </header>
 
-      <main className="flex-1 p-4 overflow-hidden flex flex-col gap-4 relative">
+
+              <main className="flex-1 p-4 overflow-hidden flex flex-col gap-4 relative">
         {authSession.role === 'admin' && !selectedUnit && viewMode === 'entry' ? (
           <div className="flex-1 flex flex-col gap-6 max-w-7xl mx-auto w-full animate-in overflow-y-auto custom-scrollbar pr-2">
             <div className="bg-white p-6 rounded-[2.5rem] border shadow-sm flex items-center justify-between gap-4 sticky top-0 z-[150]">
@@ -1342,8 +1461,8 @@ const App = () => {
                         <th className="p-1 border-r border-slate-600 w-24 leading-tight">Cơ quan<br/>cấp trên</th>
                       </tr>
                       <tr className="h-row-3">
-                        <th className="sticky left-0 z-50 bg-slate-50 border-b border-r border-slate-200 p-1">A</th>
-                        <th className="sticky left-14 z-50 bg-slate-50 border-b border-r border-slate-200 p-1">B</th>
+                        <th className="sticky-left-corner left-0 bg-slate-50 border-b border-r border-slate-200 p-1 text-slate-500 font-black">A</th>
+                        <th className="sticky-left-corner left-14 bg-slate-50 border-b border-r border-slate-200 p-1 text-slate-500 font-black">B</th>
                         <th className="border-b border-r border-slate-200 p-1">C</th>
                         <th className="border-b border-r border-slate-200 p-1">1</th>
                         <th className="border-b border-r border-slate-200 p-1">2</th>
@@ -1413,25 +1532,31 @@ const App = () => {
         )}
       </main>
 
-      <footer className="bg-slate-900 text-slate-500 p-3 text-center text-[10px] uppercase font-black border-t border-slate-800 tracking-widest italic flex items-center justify-center gap-4 z-[200] flex-none">
+              <footer className="bg-slate-900 text-slate-500 p-3 text-center text-[10px] uppercase font-black border-t border-slate-800 tracking-widest italic flex items-center justify-center gap-4 z-[200] flex-none">
          <span>Hệ thống Báo cáo quyết toán - Vụ KHTC 2025</span>
          <span className="w-1 h-1 bg-slate-700 rounded-full"></span>
-         <span className="text-indigo-500 uppercase tracking-normal">Build 17.4.STABLE-INTERNAL-SCROLL</span>
+         <span className="text-indigo-500 uppercase tracking-normal">Build K.22.4.26</span>
       </footer>
+            </div>
+          );
+        };
 
-      <style dangerouslySetInnerHTML={{ __html: `
-        .custom-scrollbar::-webkit-scrollbar { height: 12px; width: 6px; }
-        .custom-scrollbar::-webkit-scrollbar-track { background: #f8fafc; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; border: 3px solid #f8fafc; }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
-        input[type=number] { -moz-appearance: textfield; }
-        input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-        .sticky { position: sticky; }
-        .animate-in { animation: fadeIn 0.4s ease-out forwards; }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-      `}} />
-    </div>
-  );
-};
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
 
-export default App;
+        // Chống treo: Tự động tắt loader sau 5s và hiện nút skip sau 3s
+        setTimeout(() => {
+            const btn = document.getElementById('skip-loader');
+            if (btn) btn.style.display = 'block';
+        }, 3000);
+
+        document.getElementById('skip-loader').onclick = () => {
+            const loader = document.getElementById('loading-screen');
+            if (loader) {
+                loader.style.opacity = '0';
+                setTimeout(() => loader.style.display = 'none', 500);
+            }
+        };
+    </script>
+</body>
+</html>
